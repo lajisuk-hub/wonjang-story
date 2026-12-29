@@ -92,7 +92,7 @@ export default function Page() {
     const m = lack(); setMsg(m); if (m || auto) return;
     const old = (q) => { const p = pics[q.id]; return !p || (p.raw != null && (p.raw !== ans[q.id].trim() || p.who !== who)); };
     const todo = lines.filter(old), nk = `${name}|${slogan.trim()}`;
-    if (left != null && todo.length > left) return setMsg(`남은 그림이 ${left}장이라 ${todo.length}장을 그릴 수 없어요.`);
+    if (left != null && todo.length > left) return setMsg(`남은 그림이 ${left}장이라 새 그림 ${todo.length}장을 그릴 수 없어요.${all && smooth ? ' 지금 있는 그림으로는 영상을 계속 만들 수 있어요. 아래 「문장 고치기」에서 문장을 고친 뒤 「고친 내용으로 영상 만들기」를 눌러 주세요.' : ''}`);
     const write = !smooth || !body || pk !== nk;
     if (write && cap != null && !confirm('직접 고친 본문글이 새 글로 바뀌어요. 괜찮으세요?')) return;
     let lock = null; try { lock = await navigator.wakeLock?.request('screen'); } catch {}
