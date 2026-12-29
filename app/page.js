@@ -23,7 +23,8 @@ export default function Page() {
   const [ans, setAns] = useState({});
   const [fin, setFin] = useState({});       // 다듬은 문장
   const [body, setBody] = useState('');     // 다듬은 본문글
-  const [fix, setFix] = useState(false);
+  const [auto, setAuto] = useState('');     // 한 번에 만들기: '' | 'text' | 'draw' | 'film'
+  const [pk, setPk] = useState('');         // 본문글을 쓸 때의 어린이집 이름|슬로건
   const [pics, setPics] = useState({});     // {q1: {src, line}}
   const [busy, setBusy] = useState({});     // {q1: true}
   const [errs, setErrs] = useState({});
@@ -40,11 +41,11 @@ export default function Page() {
   useEffect(() => { (async () => {
     const s = await load('draft'); let p = '';
     try { p = localStorage.getItem('story-pass') || ''; } catch {}
-    if (s) { setMe(s.me || { name: '', phone: '' }); setKid(s.kid || ''); setSlogan(s.slogan || ''); if (s.look?.curl) setLook(s.look); setAns(s.ans || {}); setFin(s.fin || {}); setBody(s.body || ''); setPics(s.pics || {}); setCap(s.cap ?? null); }
+    if (s) { setMe(s.me || { name: '', phone: '' }); setKid(s.kid || ''); setSlogan(s.slogan || ''); if (s.look?.curl) setLook(s.look); setAns(s.ans || {}); setFin(s.fin || {}); setBody(s.body || ''); setPk(s.pk || ''); setPics(s.pics || {}); setCap(s.cap ?? null); }
     if (p) { const d = await post('/api/enter', { pass: p }).catch(() => ({})); if (d.ok) { setPass(p); setLeft(d.left); } }
     setReady(true);
   })(); }, []);
-  useEffect(() => { if (!ready) return; const h = setTimeout(() => save('draft', { me, kid, slogan, look, ans, fin, body, pics, cap }), 400); return () => clearTimeout(h); }, [ready, me, kid, slogan, look, ans, fin, body, pics, cap]);
+  useEffect(() => { if (!ready) return; const h = setTimeout(() => save('draft', { me, kid, slogan, look, ans, fin, body, pk, pics, cap }), 400); return () => clearTimeout(h); }, [ready, me, kid, slogan, look, ans, fin, body, pk, pics, cap]);
 
   const lines = QS.filter((q) => (ans[q.id] || '').trim().length > 1);
   const say = (id) => (fin[id] ?? ans[id] ?? '').trim();   // 영상과 그림에 쓰는 문장
@@ -62,40 +63,50 @@ export default function Page() {
     try { localStorage.setItem('story-pass', d.pass); } catch {}
     setPass(d.pass); setLeft(d.left);
   };
-  const one = async (q, first) => {
+  const who = whoText(look);
+  const one = async (q, first, now = {}) => {
+    const at1 = (id) => (now[id] ?? say(id)).trim(), line = at1(q.id), story = lines.map((x) => at1(x.id));
     setBusy((p) => ({ ...p, [q.id]: true })); setErrs((p) => ({ ...p, [q.id]: '' }));
-    const line = say(q.id);
-    const d = await post('/api/draw', { pass, line, who: whoText(look), first }).catch(() => ({ error: '인터넷 연결이 끊겼어요. 다시 눌러 주세요.' }));
+    const raw = (ans[q.id] || '').trim();
+    const d = await post('/api/draw', { pass, line, story, who, first }).catch(() => ({ error: '인터넷 연결이 끊겼어요. 다시 눌러 주세요.' }));
     if (d.again) { setPass(''); }
     if (d.left != null) setLeft((l) => (l == null ? d.left : Math.min(l, d.left)));
-    if (d.img) setPics((p) => ({ ...p, [q.id]: { src: d.img, line } })); else setErrs((p) => ({ ...p, [q.id]: d.error }));
+    if (d.img) setPics((p) => ({ ...p, [q.id]: { src: d.img, line, raw, who } })); else setErrs((p) => ({ ...p, [q.id]: d.error }));
     setBusy((p) => ({ ...p, [q.id]: false }));
     return d.img;
   };
   const lack = () => (!name ? '어린이집 이름을 적어 주세요.' : !slogan.trim() ? '2027년 우리 어린이집 슬로건을 적어 주세요.' : lines.length < 3 ? '이야기를 세 줄 이상 적어 주세요.' : '');
-  // 적은 글을 이어지는 문장으로 다듬기
-  const polish = async () => {
-    const m = lack(); setMsg(m); if (m) return;
-    if (cap != null && !confirm('직접 고친 본문글이 새로 다듬은 글로 바뀌어요. 괜찮으세요?')) return;
-    setFix(true);
-    const d = await post('/api/polish', { pass, name, slogan: slogan.trim(), ans }).catch(() => ({ error: '인터넷 연결이 끊겼어요. 다시 눌러 주세요.' }));
-    setFix(false);
-    if (d.again) setPass('');
-    if (d.error) return setMsg(d.error);
-    setFin(d.lines); setBody(d.body); setCap(null);
-    setTimeout(() => document.querySelector('#fin')?.scrollIntoView({ behavior: 'smooth' }), 100);
-  };
-  const drawAll = async () => {
-    const m = lack(); setMsg(m); if (m) return;
-    const todo = lines.filter((q) => !pics[q.id]);
-    if (left != null && todo.length > left) return setMsg(`남은 그림이 ${left}장이라 ${todo.length}장을 그릴 수 없어요. 이야기를 ${lines.length - (todo.length - left)}줄로 줄여 주세요.`);
+  // 단추 하나로: 문장 다듬기 → 그림 → 영상 (이미 된 것은 건너뛴다)
+  const runAll = async () => {
+    const m = lack(); setMsg(m); if (m || auto) return;
+    const old = (q) => { const p = pics[q.id]; return !p || (p.raw != null && (p.raw !== ans[q.id].trim() || p.who !== who)); };
+    const todo = lines.filter(old), nk = `${name}|${slogan.trim()}`;
+    if (left != null && todo.length > left) return setMsg(`남은 그림이 ${left}장이라 ${todo.length}장을 그릴 수 없어요.`);
+    const write = !smooth || !body || pk !== nk;
+    if (write && cap != null && !confirm('직접 고친 본문글이 새 글로 바뀌어요. 괜찮으세요?')) return;
     let lock = null; try { lock = await navigator.wakeLock?.request('screen'); } catch {}
-    setTimeout(() => document.querySelector('#pics')?.scrollIntoView({ behavior: 'smooth' }), 100);
-    // 첫 장면을 먼저 그리고, 그 얼굴을 보여 주며 나머지를 함께 그린다
-    let base = Object.values(pics)[0]?.src, rest = todo;
-    if (!base) { base = await one(todo[0]); rest = todo.slice(1); }
-    if (base) { const f = await small(base); await Promise.all(rest.map((q) => one(q, f))); }
+    const stop = (t) => { setAuto(''); setMsg(t); try { lock?.release(); } catch {} };
+    setJob(null); setPlay(false); setAuto('text');
+    setTimeout(() => document.querySelector('#prog')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 100);
+    let now = fin;
+    if (write) {
+      const d = await post('/api/polish', { pass, name, slogan: slogan.trim(), ans }).catch(() => ({ error: '인터넷 연결이 끊겼어요. 다시 눌러 주세요.' }));
+      if (d.again) setPass('');
+      if (d.error) return stop(d.error);
+      if (!smooth) { now = d.lines; setFin(d.lines); }   // 이름·슬로건만 바뀌었으면 고쳐 둔 문장은 그대로
+      setBody(d.body); setPk(nk); setCap(null);
+    }
+    setAuto('draw');
+    // 첫 장면을 먼저 그리고, 그 얼굴을 보여 주며 나머지를 함께 그린다. 안 된 장면은 한 번 더 해 본다
+    const keep = lines.find((q) => !todo.includes(q));
+    let base = keep && pics[keep.id].src, rest = todo;
+    for (let n = 0; n < 2 && rest.length; n++) {
+      if (!base) { base = await one(rest[0], undefined, now); if (base) rest = rest.slice(1); }
+      if (base && rest.length) { const f = await small(base); const r = await Promise.all(rest.map((q) => one(q, f, now))); rest = rest.filter((_, i) => !r[i]); }
+    }
+    if (rest.length) return stop(`그림 ${rest.length}장이 안 그려졌어요. 「내 릴스 만들기」를 다시 누르면 빠진 그림부터 이어서 만들어요.`);
     try { lock?.release(); } catch {}
+    setAuto('film');
   };
   const again = async (q) => {
     if (!confirm(`이 장면을 다시 그릴까요? 지금 그림은 사라져요. (남은 그림 ${left ?? '?'}장)`)) return;
@@ -149,6 +160,13 @@ export default function Page() {
     } catch (e) { console.error(e); setJob({ err: String(e?.message || e) }); }
     try { lock?.release(); } catch {}
   };
+  // 한 번에 만들기의 마지막: 준비가 되면 영상을 만들고, 끝나면 그 자리로 간다
+  useEffect(() => {
+    if (auto !== 'film') return;
+    if (prep.startsWith('⚠')) { setMsg(prep); setAuto(''); return; }
+    if (film && !job) { make(); return; }
+    if (job?.url || job?.err) { setAuto(''); setTimeout(() => document.querySelector('#film')?.scrollIntoView({ behavior: 'smooth' }), 150); }
+  }, [auto, film, job, prep]); // eslint-disable-line
   const canShare = job?.file && navigator.canShare?.({ files: [job.file] });
   const set = (k, v) => setLook((p) => ({ ...p, [k]: v }));
 
@@ -195,53 +213,36 @@ export default function Page() {
             <p className="hint" style={{ marginTop: 6 }}>비워 두면 원장님다운 옷으로 자유롭게 그려요.</p>
             <p className="hint" style={{ marginTop: 12 }}>적은 이야기는 문장을 다듬고 그림을 그리기 위해 AI에 전달돼요.</p>
             {msg && <p className="err">{msg}</p>}
-            <button className={'btn' + (smooth ? '' : ' go')} disabled={fix || working} onClick={polish}>{fix ? '다듬는 중이에요 (10초쯤)' : smooth ? '다시 다듬기' : '문장 다듬기'}</button>
+            <button className="btn go" disabled={!!auto || working} onClick={runAll}>{auto ? '만드는 중이에요' : '내 릴스 만들기'}</button>
+            <p className="hint" style={{ marginTop: 10 }}>한 번만 누르면 문장, 그림, 영상, 본문글까지 다 만들어요. 2~3분쯤 걸려요.</p>
           </section>
 
-          {smooth && (
-            <section id="fin">
-              <h2>4. 다듬은 문장</h2>
-              <p className="hint">한 줄이 그림 한 장과 자막이 돼요. 사실과 다른 곳이 없는지 읽어 보고, 눌러서 고쳐 주세요.</p>
-              {lines.map((q, i) => (
-                <textarea key={q.id} rows={2} maxLength={70} aria-label={`다듬은 문장 ${i + 1}`} value={fin[q.id]} onChange={(e) => { const v = e.target.value.replace(/\n/g, ' '); setFin((p) => ({ ...p, [q.id]: v || ' ' })); }} />
-              ))}
-              {msg && <p className="err">{msg}</p>}
-              {!all && <button className="btn go" disabled={working} onClick={drawAll}>{working ? '그리는 중이에요' : shown.length ? '빠진 장면 그리기' : '그림 그리기'}</button>}
+          {auto && (
+            <section id="prog">
+              <h2>만들고 있어요</h2>
+              <p className="hint">화면을 끄거나 다른 곳으로 가지 말고 기다려 주세요.</p>
+              <ol className="steps">
+                <li className={auto === 'text' ? 'now' : 'ok'}>문장 이어 쓰기</li>
+                <li className={auto === 'draw' ? 'now' : auto === 'film' ? 'ok' : ''}>그림 그리기{auto === 'draw' ? ` (${lines.filter((q) => pics[q.id] && !busy[q.id]).length}/${lines.length})` : ''}</li>
+                <li className={auto === 'film' ? 'now' : ''}>영상 만들기{job?.p != null ? ` (${Math.round(job.p * 100)}%)` : ''}</li>
+              </ol>
             </section>
           )}
 
-          {(shown.length > 0 || working || Object.values(errs).some(Boolean)) && (
-            <section id="pics">
-              <h2>5. 장면 그림</h2>
-              <p className="hint">{working ? '첫 장면을 그린 뒤 나머지를 함께 그려요. 2~4분쯤 걸려요. 화면을 끄지 말고 기다려 주세요.' : `마음에 안 드는 장면은 다시 그릴 수 있어요. 남은 그림 ${left ?? 0}장`}</p>
-              <div className="pics">
-                {lines.map((q) => (
-                  <div className="pic" key={q.id}>
-                    <div className={'box' + (busy[q.id] ? ' busy' : pics[q.id] ? ' has' : '')}>{busy[q.id] ? '그리는 중' : pics[q.id] ? <img src={pics[q.id].src} alt={say(q.id)} /> : errs[q.id] || '차례를 기다려요'}</div>
-                    <p>{say(q.id)}</p>
-                    {!working && pics[q.id] && pics[q.id].line !== say(q.id) && <p className="hint">글이 바뀌었어요. 그림도 바꾸려면 다시 그려 주세요.</p>}
-                    {!working && pics[q.id] && errs[q.id] && <p className="hint">⚠ {errs[q.id]}</p>}
-                    {!working && pics[q.id] && left > 0 && <button className="btn small" onClick={() => again(q)}>다시 그리기</button>}
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {all && (
-            <section>
-              <h2>6. 내 릴스</h2>
+          {all && !auto && (
+            <section id="film">
+              <h2>내 릴스</h2>
               {prep && <p className="hint">{prep}</p>}
               {film && !job?.url && (
                 <>
                   <div className="film"><canvas ref={cv} width={720} height={1280} /><button aria-label={play ? '멈추기' : '미리 보기'} onClick={() => setPlay(!play)}>{!play && job?.p == null && <span>▶ 미리 보기</span>}</button></div>
-                  {job?.p != null ? (<><div className="bar"><i style={{ width: `${job.p * 100}%` }} /></div><p className="hint">영상을 만드는 중이에요. {Math.round(job.p * 100)}% 다른 화면으로 가지 말고 기다려 주세요.</p></>) : <button className="btn go" onClick={make}>영상 만들기</button>}
+                  {job?.p != null ? (<><div className="bar"><i style={{ width: `${job.p * 100}%` }} /></div><p className="hint">영상을 만드는 중이에요. {Math.round(job.p * 100)}% 다른 화면으로 가지 말고 기다려 주세요.</p></>) : <button className="btn go" onClick={() => { setJob(null); setAuto('film'); }}>영상 만들기</button>}
                   {job?.err && <p className="err">{job.err}</p>}
                 </>
               )}
               {job?.url && (
                 <div className="done">
-                  <video src={job.url} controls playsInline />
+                  <video src={job.url} controls playsInline autoPlay muted loop />
                   {canShare && <button className="btn go" onClick={async () => { try { await navigator.share({ files: [job.file] }); } catch (e) { if (e?.name !== 'AbortError') alert('공유 창을 열 수 없어요. 「내려받기」를 눌러 주세요.'); } }}>사진첩에 저장</button>}
                   <a className={'btn' + (canShare ? '' : ' go')} href={job.url} download={job.fn}>내려받기</a>
                   <p className="hint" style={{ marginTop: 10 }}>{canShare ? '「사진첩에 저장」을 누른 뒤 「동영상 저장」을 고르세요. ' : ''}소리는 없어요. 음악은 인스타그램에서 골라 주세요. AI로 그린 그림이니 올릴 때 「AI 정보」 표시를 켜 주세요.</p>
@@ -250,15 +251,44 @@ export default function Page() {
             </section>
           )}
 
-          {smooth && (
+          {smooth && !auto && (
             <section>
-              <h2>7. 본문글</h2>
+              <h2>본문글</h2>
               <p className="hint">적은 이야기로 만들었어요. 눌러서 고칠 수 있어요.</p>
               <textarea id="cap" rows={14} value={text} onChange={(e) => setCap(e.target.value)} />
               <button className="btn go" onClick={async () => { try { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { alert('복사가 안 돼요. 글을 길게 눌러 복사해 주세요.'); } }}>{copied ? '복사했어요' : '글 복사하기'}</button>
               {cap != null && <button className="btn" onClick={() => { if (confirm('직접 고친 글을 지우고 이야기로 다시 만들까요?')) setCap(null); }}>이야기로 다시 만들기</button>}
             </section>
           )}
+          {smooth && !auto && (
+            <section id="fin">
+              <h2>문장 고치기</h2>
+              <p className="hint">영상 자막이에요. 사실과 다른 곳이 있으면 눌러서 고친 뒤 「고친 내용으로 영상 만들기」를 눌러 주세요.</p>
+              {lines.map((q, i) => (
+                <textarea key={q.id} rows={2} maxLength={70} aria-label={`다듬은 문장 ${i + 1}`} value={fin[q.id]} onChange={(e) => { const v = e.target.value.replace(/\n/g, ' '); setFin((p) => ({ ...p, [q.id]: v || ' ' })); }} />
+              ))}
+              {all && !job?.url && <button className="btn go" disabled={!film || job?.p != null} onClick={() => { setJob(null); setAuto('film'); }}>고친 내용으로 영상 만들기</button>}
+            </section>
+          )}
+
+          {(shown.length > 0 || working || Object.values(errs).some(Boolean)) && (
+            <section id="pics">
+              <h2>장면 그림</h2>
+              <p className="hint">{working ? '첫 장면을 그린 뒤 나머지를 함께 그려요.' : `마음에 안 드는 장면만 다시 그릴 수 있어요. 남은 그림 ${left ?? 0}장`}</p>
+              <div className="pics">
+                {lines.map((q) => (
+                  <div className="pic" key={q.id}>
+                    <div className={'box' + (busy[q.id] ? ' busy' : pics[q.id] ? ' has' : '')}>{busy[q.id] ? '그리는 중' : pics[q.id] ? <img src={pics[q.id].src} alt={say(q.id)} /> : errs[q.id] || '차례를 기다려요'}</div>
+                    <p>{say(q.id)}</p>
+                    {!working && pics[q.id] && pics[q.id].line !== say(q.id) && <p className="hint">문장이 바뀌었어요. 그림도 바꾸고 싶으면 다시 그려 주세요.</p>}
+                    {!working && pics[q.id] && errs[q.id] && <p className="hint">⚠ {errs[q.id]}</p>}
+                    {!working && !auto && pics[q.id] && left > 0 && <button className="btn small" onClick={() => again(q)}>다시 그리기</button>}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
         </>
       )}
     </main>

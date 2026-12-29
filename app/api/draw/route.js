@@ -15,6 +15,7 @@ export async function POST(req) {
     const id = readPass(b.pass);
     if (!id) return Response.json({ error: '다시 들어와 주세요.', again: true }, { status: 401 });
     const line = clean(b.line, 80), who = clean(b.who, 160);
+    const story = (Array.isArray(b.story) ? b.story : []).slice(0, 5).map((x) => clean(x, 80)).filter(Boolean).join(' / ');
     if (line.length < 2 || !who) return Response.json({ error: '이야기를 적어 주세요.' }, { status: 400 });
     const [mine, all] = await Promise.all([usedBy(id), usedAll()]);
     if (mine >= PER_PERSON) return Response.json({ error: `그림은 한 분이 ${PER_PERSON}장까지 그릴 수 있어요. 모두 쓰셨어요.`, left: 0 }, { status: 429 });
@@ -22,7 +23,7 @@ export async function POST(req) {
     undo = await takeOne(id);
 
     const first = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(b.first || '') && b.first.length < 3_500_000 ? b.first.split(',')[1] : null;
-    const prompt = `주인공: ${who}. ${first ? '첨부한 그림과 같은 인물이에요. 얼굴, 머리, 옷을 똑같이 그려 주세요.' : '첨부한 그림 속 인물은 그리지 말고 새 인물로 그려 주세요.'} 이야기: "${line}" 이 한 문장을 한 장면의 그림으로 그려 주세요. 자세와 장소는 이야기에 맞게 새로 정해 주세요. ${STYLE}`;
+    const prompt = `주인공: ${who}. ${first ? '첨부한 그림과 같은 인물이에요. 얼굴, 머리, 옷을 똑같이 그려 주세요.' : '첨부한 그림 속 인물은 그리지 말고 새 인물로 그려 주세요.'} ${story ? `앞뒤 이야기(누가 누구인지, 어떤 상황인지 알기 위한 참고이고 다른 문장은 그리지 마세요): ${story} ` : ''}그릴 문장: "${line}" 이 한 문장을 한 장면의 그림으로 그려 주세요. 문장에 나오는 사람(선생님, 어머님, 졸업생, 아이 등)과 행동을 정확히 그리고, 문장에 없는 꽃다발이나 다른 사람을 주인공처럼 넣지 마세요. 자세와 장소는 이야기에 맞게 새로 정해 주세요. ${STYLE}`;
     const ref = Buffer.from(first || STYLE_B64, 'base64');
     let last = '';
     for (const model of [process.env.STORY_MODEL || 'gpt-image-2.5-sunburst', 'gpt-image-2.6-sunburst']) {
