@@ -44,6 +44,7 @@ export async function POST(req) {
       }
       last = d.error?.code || d.error?.message || String(r.status);
       console.error('draw', model, r.status, d.error?.message);
+      if (r.status === 429 && !/quota|billing/i.test(last)) { await undo(); return Response.json({ error: '지금 그리는 분이 많아요. 잠시 후 다시 눌러 주세요.', busy: true }, { status: 503 }); } // 1분에 20장 한도 → 화면이 기다렸다 다시 부른다
       if (!/model/i.test(last)) break;
     }
     await undo(); undo = null;

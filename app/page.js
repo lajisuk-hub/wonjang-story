@@ -3,6 +3,9 @@ import { useEffect, useRef, useState } from 'react';
 import { QS, LOOK, whoText, caption } from '../lib/text';
 import { load, save } from '../lib/store';
 
+// 사용법 영상 (폴더 wonjang-story-guide 에서 만든 것)
+const GUIDE = { len: '2분', url: 'https://gmk89blpfsbtumdr.public.blob.vercel-storage.com/homework/wonjang-story-guide-QrX5zhgKNojT8cxeNx58UTIDdR4GL1.mp4' };
+
 const post = async (url, body) => {
   const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const d = await r.json().catch(() => ({ error: '인터넷 연결을 확인하고 다시 눌러 주세요.' }));
@@ -16,7 +19,6 @@ export default function Page() {
   const [ready, setReady] = useState(false);
   const [pass, setPass] = useState('');
   const [left, setLeft] = useState(null);
-  const [me, setMe] = useState({ name: '', phone: '' });
   const [kid, setKid] = useState('');
   const [slogan, setSlogan] = useState('');
   const [look, setLook] = useState({ sex: '여자', age: '40대', hair: '단발', curl: '생머리', glass: '안경 안 껴요', wear: '' });
@@ -38,14 +40,23 @@ export default function Page() {
   const cv = useRef(null), at = useRef(0), pr = useRef({}), made = useRef(null);
   pr.current = pics;
 
+  // 처음 들어오면 이 휴대폰의 입장표를 저절로 받는다
+  const enter = async () => {
+    setMsg('');
+    const d = await post('/api/enter', {}).catch(() => ({ error: '인터넷 연결을 확인하고 다시 눌러 주세요.' }));
+    if (d.error) return setMsg(d.error);
+    try { localStorage.setItem('story-pass', d.pass); } catch {}
+    setPass(d.pass); setLeft(d.left);
+  };
   useEffect(() => { (async () => {
     const s = await load('draft'); let p = '';
     try { p = localStorage.getItem('story-pass') || ''; } catch {}
-    if (s) { setMe(s.me || { name: '', phone: '' }); setKid(s.kid || ''); setSlogan(s.slogan || ''); if (s.look?.curl) setLook(s.look); setAns(s.ans || {}); setFin(s.fin || {}); setBody(s.body || ''); setPk(s.pk || ''); setPics(s.pics || {}); setCap(s.cap ?? null); }
-    if (p) { const d = await post('/api/enter', { pass: p }).catch(() => ({})); if (d.ok) { setPass(p); setLeft(d.left); } }
+    if (s) { setKid(s.kid || ''); setSlogan(s.slogan || ''); if (s.look?.curl) setLook(s.look); setAns(s.ans || {}); setFin(s.fin || {}); setBody(s.body || ''); setPk(s.pk || ''); setPics(s.pics || {}); setCap(s.cap ?? null); }
+    const d = p ? await post('/api/enter', { pass: p }).catch(() => ({})) : {};
+    if (d.ok) { setPass(p); setLeft(d.left); } else await enter();
     setReady(true);
   })(); }, []);
-  useEffect(() => { if (!ready) return; const h = setTimeout(() => save('draft', { me, kid, slogan, look, ans, fin, body, pk, pics, cap }), 400); return () => clearTimeout(h); }, [ready, me, kid, slogan, look, ans, fin, body, pk, pics, cap]);
+  useEffect(() => { if (!ready) return; const h = setTimeout(() => save('draft', { kid, slogan, look, ans, fin, body, pk, pics, cap }), 400); return () => clearTimeout(h); }, [ready, kid, slogan, look, ans, fin, body, pk, pics, cap]);
 
   const lines = QS.filter((q) => (ans[q.id] || '').trim().length > 1);
   const say = (id) => (fin[id] ?? ans[id] ?? '').trim();   // 영상과 그림에 쓰는 문장
@@ -56,20 +67,20 @@ export default function Page() {
   const all = lines.length >= 3 && shown.length === lines.length && !working;
   const text = cap ?? caption(name || '우리 어린이집', slogan.trim(), ans, body);
 
-  const enter = async () => {
-    setMsg('');
-    const d = await post('/api/enter', me).catch(() => ({ error: '인터넷 연결을 확인해 주세요.' }));
-    if (d.error) return setMsg(d.error);
-    try { localStorage.setItem('story-pass', d.pass); } catch {}
-    setPass(d.pass); setLeft(d.left);
-  };
   const who = whoText(look);
   const one = async (q, first, now = {}) => {
     const at1 = (id) => (now[id] ?? say(id)).trim(), line = at1(q.id), story = lines.map((x) => at1(x.id));
     setBusy((p) => ({ ...p, [q.id]: true })); setErrs((p) => ({ ...p, [q.id]: '' }));
     const raw = (ans[q.id] || '').trim();
-    const d = await post('/api/draw', { pass, line, story, who, first }).catch(() => ({ error: '인터넷 연결이 끊겼어요. 다시 눌러 주세요.' }));
-    if (d.again) { setPass(''); }
+    let d;
+    for (let n = 0; n < 40; n++) {   // 한꺼번에 몰리면 순서를 기다렸다 이어서 그린다 (길어야 10분쯤)
+      d = await post('/api/draw', { pass, line, story, who, first }).catch(() => ({ error: '인터넷 연결이 끊겼어요. 다시 눌러 주세요.' }));
+      if (!d.busy) break;
+      setBusy((p) => ({ ...p, [q.id]: 'wait' }));
+      await new Promise((r) => setTimeout(r, 8000 + Math.random() * 12000));
+      setBusy((p) => ({ ...p, [q.id]: true }));
+    }
+    if (d.again) { setMsg('적은 내용은 그대로 있어요. 다시 시작해 주세요.'); setPass(''); }
     if (d.left != null) setLeft((l) => (l == null ? d.left : Math.min(l, d.left)));
     if (d.img) setPics((p) => ({ ...p, [q.id]: { src: d.img, line, raw, who } })); else setErrs((p) => ({ ...p, [q.id]: d.error }));
     setBusy((p) => ({ ...p, [q.id]: false }));
@@ -91,7 +102,7 @@ export default function Page() {
     let now = fin;
     if (write) {
       const d = await post('/api/polish', { pass, name, slogan: slogan.trim(), ans }).catch(() => ({ error: '인터넷 연결이 끊겼어요. 다시 눌러 주세요.' }));
-      if (d.again) setPass('');
+      if (d.again) { setPass(''); }
       if (d.error) return stop(d.error);
       if (!smooth) { now = d.lines; setFin(d.lines); }   // 이름·슬로건만 바뀌었으면 고쳐 둔 문장은 그대로
       setBody(d.body); setPk(nk); setCap(null);
@@ -175,15 +186,15 @@ export default function Page() {
     <main className="wrap">
       <h1>원장이 담백하게 전하는 내년 다짐</h1>
       <p className="lead">이야기를 적으면 펜으로 그린 릴스와 본문글이 만들어져요.</p>
+      <details className="guide">
+        <summary>▶ 사용법 영상 먼저 보기 ({GUIDE.len})</summary>
+        <video src={GUIDE.url} poster="/guide.jpg" controls playsInline preload="none" />
+      </details>
 
       {!pass ? (
         <section>
-          <h2>들어가기</h2>
-          <p className="hint">챌린지 앱에 등록한 성함과 전화번호를 적어 주세요.</p>
-          <label className="f">성함<input value={me.name} autoComplete="name" onChange={(e) => { const v = e.target.value; setMe((p) => ({ ...p, name: v })); }} /></label>
-          <label className="f">전화번호<input value={me.phone} inputMode="tel" autoComplete="tel" onChange={(e) => { const v = e.target.value; setMe((p) => ({ ...p, phone: v })); }} onKeyDown={(e) => e.key === 'Enter' && enter()} /></label>
-          {msg && <p className="err">{msg}</p>}
-          <button className="btn go" onClick={enter}>들어가기</button>
+          <p className="hint">{msg || '준비하고 있어요.'}</p>
+          {msg && <button className="btn go" onClick={enter}>다시 시작하기</button>}
         </section>
       ) : (
         <>
@@ -226,6 +237,7 @@ export default function Page() {
                 <li className={auto === 'draw' ? 'now' : auto === 'film' ? 'ok' : ''}>그림 그리기{auto === 'draw' ? ` (${lines.filter((q) => pics[q.id] && !busy[q.id]).length}/${lines.length})` : ''}</li>
                 <li className={auto === 'film' ? 'now' : ''}>영상 만들기{job?.p != null ? ` (${Math.round(job.p * 100)}%)` : ''}</li>
               </ol>
+              {Object.values(busy).includes('wait') && <p className="hint">지금 만드는 분이 많아요. 순서가 되면 저절로 이어서 그려요. 그대로 두고 기다려 주세요.</p>}
             </section>
           )}
 
@@ -278,7 +290,7 @@ export default function Page() {
               <div className="pics">
                 {lines.map((q) => (
                   <div className="pic" key={q.id}>
-                    <div className={'box' + (busy[q.id] ? ' busy' : pics[q.id] ? ' has' : '')}>{busy[q.id] ? '그리는 중' : pics[q.id] ? <img src={pics[q.id].src} alt={say(q.id)} /> : errs[q.id] || '차례를 기다려요'}</div>
+                    <div className={'box' + (busy[q.id] ? ' busy' : pics[q.id] ? ' has' : '')}>{busy[q.id] === 'wait' ? '순서를 기다리는 중' : busy[q.id] ? '그리는 중' : pics[q.id] ? <img src={pics[q.id].src} alt={say(q.id)} /> : errs[q.id] || '차례를 기다려요'}</div>
                     <p>{say(q.id)}</p>
                     {!working && pics[q.id] && pics[q.id].line !== say(q.id) && <p className="hint">문장이 바뀌었어요. 그림도 바꾸고 싶으면 다시 그려 주세요.</p>}
                     {!working && pics[q.id] && errs[q.id] && <p className="hint">⚠ {errs[q.id]}</p>}

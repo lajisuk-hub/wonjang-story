@@ -46,3 +46,8 @@ input:focus, textarea:focus { outline: 3px solid #f3b27a; border-color: #221d1a;
 .steps li.now::before { border-top-color: #c2500a; animation: s 1s linear infinite; }
 .steps li.ok { color: #221d1a; }
 .steps li.ok::before { content: '✓'; border-color: #c2500a; background: #c2500a; color: #fff; font: 700 13px/14px 'Pretendard', sans-serif; text-align: center; }
+
+.guide { margin-top: 14px; border: 1.5px solid #221d1a; border-radius: 12px; background: #fffaf0; }
+.guide summary { padding: 14px 16px; font-weight: 700; cursor: pointer; list-style: none; }
+.guide summary::-webkit-details-marker { display: none; }
+.guide video { display: block; width: 100%; aspect-ratio: 9/16; background: #f6ead2; border-radius: 0 0 11px 11px; }
