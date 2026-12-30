@@ -30,6 +30,7 @@ export default function Page() {
   const [pics, setPics] = useState({});     // {q1: {src, line}}
   const [busy, setBusy] = useState({});     // {q1: true}
   const [errs, setErrs] = useState({});
+  const [redo, setRedo] = useState(null);   // 다시 그리기 칸 {id, wish}
   const [msg, setMsg] = useState('');
   const [cap, setCap] = useState(null);     // 직접 고친 본문글
   const [film, setFilm] = useState(null);   // 준비된 영상 {f, lines}
@@ -68,13 +69,13 @@ export default function Page() {
   const text = cap ?? caption(name || '우리 어린이집', slogan.trim(), ans, body);
 
   const who = whoText(look);
-  const one = async (q, first, now = {}) => {
+  const one = async (q, first, now = {}, more = {}) => {
     const at1 = (id) => (now[id] ?? say(id)).trim(), line = at1(q.id), story = lines.map((x) => at1(x.id));
     setBusy((p) => ({ ...p, [q.id]: true })); setErrs((p) => ({ ...p, [q.id]: '' }));
     const raw = (ans[q.id] || '').trim();
     let d;
     for (let n = 0; n < 40; n++) {   // 한꺼번에 몰리면 순서를 기다렸다 이어서 그린다 (길어야 10분쯤)
-      d = await post('/api/draw', { pass, line, story, who, first }).catch(() => ({ error: '인터넷 연결이 끊겼어요. 다시 눌러 주세요.' }));
+      d = await post('/api/draw', { pass, line, story, who, first, ...more }).catch(() => ({ error: '인터넷 연결이 끊겼어요. 다시 눌러 주세요.' }));
       if (!d.busy) break;
       setBusy((p) => ({ ...p, [q.id]: 'wait' }));
       await new Promise((r) => setTimeout(r, 8000 + Math.random() * 12000));
@@ -82,7 +83,7 @@ export default function Page() {
     }
     if (d.again) { setMsg('적은 내용은 그대로 있어요. 다시 시작해 주세요.'); setPass(''); }
     if (d.left != null) setLeft((l) => (l == null ? d.left : Math.min(l, d.left)));
-    if (d.img) setPics((p) => ({ ...p, [q.id]: { src: d.img, line, raw, who } })); else setErrs((p) => ({ ...p, [q.id]: d.error }));
+    if (d.img) setPics((p) => ({ ...p, [q.id]: { src: d.img, line, raw, who, take: more.take || 0 } })); else setErrs((p) => ({ ...p, [q.id]: d.error }));
     setBusy((p) => ({ ...p, [q.id]: false }));
     return d.img;
   };
@@ -119,10 +120,10 @@ export default function Page() {
     try { lock?.release(); } catch {}
     setAuto('film');
   };
-  const again = async (q) => {
-    if (!confirm(`이 장면을 다시 그릴까요? 지금 그림은 사라져요. (남은 그림 ${left ?? '?'}장)`)) return;
-    const other = lines.find((x) => x.id !== q.id && pics[x.id]);
-    await one(q, other ? await small(pics[other.id].src) : undefined);
+  const again = async (q, wish) => {
+    setRedo(null);
+    const i = lines.indexOf(q), other = [lines[i - 1], lines[i + 1], ...lines].find((x) => x && x.id !== q.id && pics[x.id]);   // 바로 옆 장면으로 얼굴을 잇는다 (첫 장면은 셋째 장면과 비슷해지기 쉽다)
+    await one(q, other ? await small(pics[other.id].src) : undefined, {}, { take: (pics[q.id]?.take || 0) + 1, wish: wish.trim() });
   };
 
   // 그림이 모두 모이면 영상 준비
@@ -294,10 +295,24 @@ export default function Page() {
                     <p>{say(q.id)}</p>
                     {!working && pics[q.id] && pics[q.id].line !== say(q.id) && <p className="hint">문장이 바뀌었어요. 그림도 바꾸고 싶으면 다시 그려 주세요.</p>}
                     {!working && pics[q.id] && errs[q.id] && <p className="hint">⚠ {errs[q.id]}</p>}
-                    {!working && !auto && pics[q.id] && left > 0 && <button className="btn small" onClick={() => again(q)}>다시 그리기</button>}
+                    {!working && !auto && pics[q.id] && left > 0 && redo?.id !== q.id && <button className="btn small" onClick={() => setRedo({ id: q.id, wish: '' })}>다시 그리기</button>}
+                    {!working && !auto && pics[q.id] && left > 0 && redo?.id === q.id && (
+                      <div className="redo">
+                        <textarea rows={3} maxLength={80} aria-label="어떻게 바꿀까요" value={redo.wish} placeholder="어떻게 바꿀까요? 예) 마당에서 아이들이 달려오는 모습" onChange={(e) => { const v = e.target.value.replace(/\n/g, ' '); setRedo((p) => ({ ...p, wish: v })); }} />
+                        <p className="hint">비워 두면 다른 구도로 그려요. 지금 그림은 사라져요. 남은 그림 {left}장</p>
+                        <button className="btn small" onClick={() => again(q, redo.wish)}>새로 그리기</button>
+                        <button className="btn small" onClick={() => setRedo(null)}>그만두기</button>
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
+              {all && !auto && !job?.url && (
+                <>
+                  <button className="btn go" disabled={!film || job?.p != null} onClick={() => { setJob(null); setAuto('film'); setTimeout(() => document.querySelector('#prog')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 100); }}>지금 그림으로 영상 만들기</button>
+                  <p className="hint" style={{ marginTop: 10 }}>그림을 다시 그렸으면 이 단추를 눌러야 영상에도 새 그림이 들어가요.</p>
+                </>
+              )}
             </section>
           )}
 
